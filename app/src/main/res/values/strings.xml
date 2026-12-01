@@ -1,8 +1,29 @@
 <resources>
     <string name="app_name">Caça Cristais AR</string>
-    <string name="action_settings">Configurações</string>
-    <string name="first_fragment_label">Câmera</string><string name="second_fragment_label">Cristais</string>
-    <string name="next">Próximo</string><string name="previous">Anterior</string>
-    <string name="template_ar">Caça Cristais AR</string><string name="thumbnail">Modelo</string>
-    <string name="camera">Câmera</string><string name="change">Cristais</string><string name="profile">Perfil</string>
+    <string name="camera">Câmera</string>
+    <string name="change">Cristais</string>
+    <string name="choose_crystal">Escolha um cristal</string>
+    <string name="crystal_blue">Cristal azul</string>
+    <string name="crystal_green">Cristal verde</string>
+    <string name="crystal_purple">Cristal roxo</string>
+    <string name="show">Exibir</string>
+    <string name="show_crystal">Exibir %1$s</string>
+    <string name="score">Pontos: %1$d</string>
+    <string name="timer">00:%1$02d</string>
+    <string name="crystal_value">%1$d pontos</string>
+    <string name="points_gained">+%1$d pontos</string>
+    <string name="place">Posicionar</string>
+    <string name="collect">Coletar</string>
+    <string name="select_to_start">Abra a aba Cristais para começar.</string>
+    <string name="scan_surface">Mova o celular devagar sobre uma superfície iluminada.</string>
+    <string name="place_instruction">Aponte para a superfície e toque em Posicionar.</string>
+    <string name="crystal_placed">Arraste na câmera para girar o cristal ou toque em Coletar.</string>
+    <string name="crystal_load_failed">O cristal não carregou. Escolha um modelo na aba Cristais.</string>
+    <string name="camera_permission">Libere o acesso à câmera nas configurações do app para jogar.</string>
+    <string name="camera_unavailable">A câmera de realidade aumentada está indisponível. Confira se o aparelho é compatível e se os Serviços do Google Play para RA estão atualizados.</string>
+    <string name="round_finished">O tempo da rodada terminou.</string>
+    <string name="game_over">Game Over</string>
+    <string name="time_up">O tempo acabou.</string>
+    <string name="final_score">Pontuação final</string>
+    <string name="restart">Jogar novamente</string>
 </resources>

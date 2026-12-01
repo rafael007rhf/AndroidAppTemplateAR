@@ -1,118 +1,273 @@
 package com.ifpr.androidapptemplatear.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.SoundPool
 import android.os.Bundle
-import android.view.LayoutInflater
+import android.util.Log
+import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.TextView
-import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.ViewModelProvider
+import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.ar.core.Config
+import com.google.ar.core.TrackingState
 import com.ifpr.androidapptemplatear.R
-import io.github.sceneview.ar.ArSceneView
+import com.ifpr.androidapptemplatear.databinding.FragmentCameraBinding
 import io.github.sceneview.ar.node.ArModelNode
 import io.github.sceneview.ar.node.PlacementMode
 import io.github.sceneview.math.Position
+import io.github.sceneview.math.Rotation
+import io.github.sceneview.model.GLBLoader
+import io.github.sceneview.model.Model
+import io.github.sceneview.model.destroy
+import kotlinx.coroutines.launch
 
-class CameraFragment : Fragment() {
-    private lateinit var sceneView: ArSceneView
-    private var modelNode: ArModelNode? = null
-    private lateinit var placeButton: Button
-    private lateinit var collectButton: Button
-    private lateinit var scoreView: TextView
-    private var currentModel = "cristal_azul.glb"
-    private var score = 0
-    private var placed = false
+class CameraFragment : Fragment(R.layout.fragment_camera) {
+    private val game: GameViewModel by activityViewModels()
+    private var binding: FragmentCameraBinding? = null
+    private var node: ArModelNode? = null
+    private var model: Model? = null
+    private var loadedCrystal: Crystal? = null
+    private var cameraFailed = false
+    private var modelFailed = false
+    private var cameraTracking = false
+    private var yaw = 0f
+    private var lastTouchX = 0f
     private var music: MediaPlayer? = null
+    private var effects: SoundPool? = null
+    private val collectionSounds = mutableMapOf<Crystal, Int>()
+    private val hideFeedback = Runnable { binding?.feedback?.isVisible = false }
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
-        inflater.inflate(R.layout.fragment_camera, container, false)
-
+    @SuppressLint("ClickableViewAccessibility")
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        sceneView = view.findViewById<ArSceneView>(R.id.sceneView).apply {
-            lightEstimationMode = Config.LightEstimationMode.DISABLED
+        val ui = FragmentCameraBinding.bind(view)
+        binding = ui
+        ui.sceneView.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
+        ui.sceneView.planeRenderer.isVisible = false
+        ui.sceneView.onArSessionResumed = {
+            cameraFailed = false
+            renderControls()
         }
-        placeButton = view.findViewById(R.id.place)
-        collectButton = view.findViewById(R.id.collect)
-        scoreView = view.findViewById(R.id.score)
-        score = savedInstanceState?.getInt("score") ?: 0
-        scoreView.text = "Pontos: $score"
-        placeButton.isEnabled = false
-        collectButton.isEnabled = false
-        placeButton.setOnClickListener {
-            val node = modelNode ?: return@setOnClickListener
-            node.anchor()
-            node.isEditable = true
-            node.isScaleEditable = false
-            placed = true
-            placeButton.isEnabled = false
-            collectButton.isEnabled = true
-            sceneView.planeRenderer.isVisible = false
+        ui.sceneView.onArSessionFailed = { error ->
+            Log.w(TAG, "Could not start ARCore", error)
+            cameraFailed = true
+            cameraTracking = false
+            renderControls()
         }
-        collectButton.setOnClickListener {
-            if (placed) {
-                score += 10
-                scoreView.text = "Pontos: $score"
-                Toast.makeText(requireContext(), "Cristal coletado! +10 pontos", Toast.LENGTH_SHORT).show()
-                loadModel(currentModel)
-            }
+        ui.sceneView.onArFrame = { frame ->
+            cameraTracking = frame.camera.trackingState == TrackingState.TRACKING
+            renderControls()
         }
-        val vm = ViewModelProvider(requireActivity())[SharedModelViewModel::class.java]
-        vm.selectedModel.observe(viewLifecycleOwner) { file ->
-            currentModel = file
-            if (hasCameraPermission()) loadModel(file)
-        }
-        if (hasCameraPermission()) loadModel(currentModel)
-        else requestPermissions(arrayOf(Manifest.permission.CAMERA), 1001)
-    }
+        ui.sceneView.setOnTouchListener { _, event -> rotateCrystal(event) }
+        ui.place.setOnClickListener { placeCrystal() }
+        ui.collect.setOnClickListener { collectCrystal() }
+        loadCollectionSounds()
 
-    private fun hasCameraPermission() = ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 1001 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) loadModel(currentModel)
-        else if (requestCode == 1001) Toast.makeText(requireContext(), "Permita o acesso à câmera para jogar.", Toast.LENGTH_LONG).show()
-    }
-
-    private fun loadModel(fileName: String) {
-        modelNode?.let { sceneView.removeChild(it) }
-        placed = false
-        placeButton.isEnabled = false
-        collectButton.isEnabled = false
-        val node = ArModelNode(sceneView.engine, PlacementMode.INSTANT).apply {
-            loadModelGlbAsync(glbFileLocation = fileName, centerOrigin = Position(0f, 0f, 0f)) {
-                if (isAdded && modelNode === this) {
-                    sceneView.planeRenderer.isVisible = true
-                    placeButton.isEnabled = true
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                game.state.collect { state ->
+                    ui.score.text = getString(R.string.score, state.score)
+                    ui.timer.text = getString(R.string.timer, state.secondsLeft)
+                    ui.timer.setBackgroundResource(
+                        if (state.secondsLeft <= 5) R.drawable.hud_urgent else R.drawable.hud_panel
+                    )
+                    val crystal = state.crystal.takeUnless { state.isOver }
+                    if (loadedCrystal != crystal) loadCrystal(crystal)
+                    renderControls()
                 }
             }
-            isEditable = true
-            isScaleEditable = false
         }
-        modelNode = node
-        sceneView.addChild(node)
+    }
+
+    private fun loadCrystal(crystal: Crystal?) {
+        clearCrystal()
+        val ui = binding ?: return
+        loadedCrystal = crystal
+        modelFailed = false
+        if (crystal == null) return
+
+        // These local, texture-free crystal models are small enough to load synchronously.
+        val loaded = runCatching { GLBLoader.loadModelSync(requireContext(), crystal.asset) }
+            .onFailure { Log.e(TAG, "Could not load ${crystal.asset}", it) }
+            .getOrNull()
+        if (loaded == null) {
+            modelFailed = true
+            return
+        }
+
+        model = loaded
+        node = ArModelNode(
+            ui.sceneView.engine,
+            PlacementMode.BEST_AVAILABLE,
+            Position(0f, -0.40f, -1f)
+        ).apply {
+            setModelInstance(loaded.instance, scaleToUnits = 0.28f, centerOrigin = Position(0f, -1f, 0f))
+            isEditable = false
+            isVisible = false
+            ui.sceneView.addChild(this)
+        }
+    }
+
+    private fun placeCrystal() {
+        val crystalNode = node ?: return
+        if (!game.canPlay() || !cameraTracking || crystalNode.isAnchored) return
+        val anchor = runCatching { crystalNode.anchor() }
+            .onFailure { Log.w(TAG, "Could not anchor the crystal", it) }
+            .getOrNull()
+        if (anchor == null) {
+            crystalNode.hitResult = null
+            crystalNode.lastTrackingHitResult = null
+        } else {
+            crystalNode.isVisible = true
+        }
+        renderControls()
+    }
+
+    private fun collectCrystal() {
+        val ui = binding ?: return
+        val crystalNode = node?.takeIf { it.isAnchored } ?: return
+        val crystal = loadedCrystal ?: return
+        val points = game.collect()
+        if (points == 0) return
+
+        resetPlacement(crystalNode)
+        collectionSounds[crystal]?.let { effects?.play(it, 0.85f, 0.85f, 1, 0, 1f) }
+        ui.feedback.text = getString(R.string.points_gained, points)
+        ui.feedback.isVisible = true
+        ui.feedback.removeCallbacks(hideFeedback)
+        ui.feedback.postDelayed(hideFeedback, 1800)
+        renderControls()
+    }
+
+    private fun resetPlacement(crystalNode: ArModelNode) {
+        crystalNode.isVisible = false
+        crystalNode.detachAnchor()
+        crystalNode.hitResult = null
+        crystalNode.lastTrackingHitResult = null
+        crystalNode.modelRotation = Rotation(0f, 0f, 0f)
+        yaw = 0f
+    }
+
+    private fun rotateCrystal(event: MotionEvent): Boolean {
+        val crystalNode = node?.takeIf { it.isAnchored && game.canPlay() } ?: return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> lastTouchX = event.x
+            MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount == 1) {
+                    val delta = (event.x - lastTouchX) / resources.displayMetrics.density
+                    yaw = (yaw + delta * 1.4f) % 360f
+                    crystalNode.modelRotation = Rotation(0f, yaw, 0f)
+                }
+                lastTouchX = event.x
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                lastTouchX = event.getX(if (event.actionIndex == 0) 1 else 0)
+            }
+        }
+        return true
+    }
+
+    private fun renderControls() {
+        val ui = binding ?: return
+        val state = game.state.value
+        val placed = node?.isAnchored == true
+        val canPosition = cameraTracking && node?.isTracking == true && !placed && !state.isOver
+        ui.place.isEnabled = canPosition
+        ui.collect.isEnabled = placed && !state.isOver
+        ui.reticle.isVisible = state.crystal != null && !state.isOver && !placed && !cameraFailed &&
+            !modelFailed
+        val message = when {
+            state.isOver -> R.string.round_finished
+            cameraFailed && ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.CAMERA) !=
+                PackageManager.PERMISSION_GRANTED -> R.string.camera_permission
+            cameraFailed -> R.string.camera_unavailable
+            state.crystal == null -> R.string.select_to_start
+            modelFailed -> R.string.crystal_load_failed
+            placed -> R.string.crystal_placed
+            canPosition -> R.string.place_instruction
+            else -> R.string.scan_surface
+        }
+        if (ui.instructions.tag != message) {
+            ui.instructions.tag = message
+            ui.instructions.setText(message)
+        }
+    }
+
+    private fun loadCollectionSounds() {
+        val pool = SoundPool.Builder()
+            .setMaxStreams(3)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .build()
+        effects = pool
+        collectionSounds[Crystal.BLUE] = pool.load(requireContext(), R.raw.coleta_azul, 1)
+        collectionSounds[Crystal.GREEN] = pool.load(requireContext(), R.raw.coleta_verde, 1)
+        collectionSounds[Crystal.PURPLE] = pool.load(requireContext(), R.raw.coleta_roxo, 1)
     }
 
     override fun onResume() {
         super.onResume()
-        music = MediaPlayer.create(requireContext(), R.raw.ambiente)?.apply { isLooping = true; setVolume(0.25f, 0.25f); start() }
+        effects?.autoResume()
+        music = MediaPlayer.create(requireContext(), R.raw.ambiente)?.apply {
+            isLooping = true
+            setVolume(0.25f, 0.25f)
+            start()
+        }
     }
 
     override fun onPause() {
+        effects?.autoPause()
         music?.release()
         music = null
         super.onPause()
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putInt("score", score)
-        super.onSaveInstanceState(outState)
+    private fun clearCrystal() {
+        binding?.feedback?.let {
+            it.removeCallbacks(hideFeedback)
+            it.isVisible = false
+        }
+        node?.let {
+            resetPlacement(it)
+            it.setModelInstance(null)
+            it.destroy()
+        }
+        node = null
+        model?.destroy()
+        model = null
+        loadedCrystal = null
+    }
+
+    override fun onDestroyView() {
+        binding?.sceneView?.apply {
+            onArFrame = null
+            onArSessionResumed = null
+            onArSessionFailed = null
+        }
+        clearCrystal()
+        effects?.release()
+        effects = null
+        collectionSounds.clear()
+        binding = null
+        cameraTracking = false
+        cameraFailed = false
+        modelFailed = false
+        super.onDestroyView()
+    }
+
+    private companion object {
+        const val TAG = "CrystalCamera"
     }
 }

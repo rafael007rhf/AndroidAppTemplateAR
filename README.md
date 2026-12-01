@@ -1,18 +1,30 @@
 # Caça Cristais AR
 
-Jogo Android de realidade aumentada baseado no template do professor Jailton Coelho. Escolha um cristal, aponte a câmera para o ambiente, toque em **Posicionar** e depois em **Coletar**. Cada coleta vale 10 pontos; um novo cristal é carregado para continuar. O botão de seleção permite escolher entre três cristais. Há uma trilha ambiente em repetição durante a tela de câmera.
+Jogo Android de realidade aumentada baseado no template do professor Jailton Coelho.
+
+## Como jogar
+
+1. Abra a aba **Cristais** e toque em **Exibir** para escolher um dos três modelos. A primeira escolha inicia uma rodada de 30 segundos.
+2. Aponte a câmera para uma superfície iluminada e toque em **Posicionar** quando o botão estiver disponível. Arraste na câmera para girar o cristal.
+3. Toque em **Coletar** para ganhar pontos. Cada cristal toca um som de coleta próprio. Posicione o mesmo cristal outra vez ou escolha outra cor na aba **Cristais**.
+4. Quando o cronômetro zerar, a tela **Game Over** mostra a pontuação final. **Jogar novamente** zera o placar e deixa a nova rodada aguardando a escolha de um cristal.
+
+| Cristal | Pontos por coleta |
+| --- | ---: |
+| Azul | 10 |
+| Verde | 20 |
+| Roxo | 30 |
+
+O cronômetro e o placar são compartilhados entre as abas. O cronômetro continua correndo ao trocar de cor. A trilha ambiente acompanha a tela da câmera.
 
 ## Como executar
 
-1. Abra o projeto no Android Studio e aguarde a sincronização do Gradle.
-2. Use um celular Android compatível com ARCore e com os Serviços do Google Play para RA instalados ou atualizados.
-3. Habilite depuração USB, conecte o aparelho e execute o módulo `app`.
-4. Conceda a permissão de câmera, encontre um ambiente iluminado e posicione e colete um cristal. Na aba Cristais, selecione os outros modelos.
+1. Abra o projeto no Android Studio e sincronize o Gradle com o Android SDK 36.
+2. Conecte um celular Android compatível com ARCore, com a depuração USB ativa e os Serviços do Google Play para RA atualizados.
+3. Execute o módulo `app` e conceda a permissão de câmera.
 
-A pontuação é mantida durante uma mudança de configuração da tela, mas não é salva entre sessões. A coleta é acionada pelo botão, não por toque direto no modelo. O funcionamento da câmera, rastreamento, áudio e renderização precisa ser conferido em um dispositivo real.
+Os testes de pontuação e cronômetro podem ser executados com `bash gradlew :app:testDebugUnitTest` no Linux ou macOS, ou `gradlew.bat :app:testDebugUnitTest` no Windows.
 
 ## Modelos e áudio
 
-Os modelos `cristal_azul.glb`, `cristal_verde.glb` e `cristal_roxo.glb` são geometria original gerada especificamente para este projeto, disponibilizada sob [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). O som `ambiente.wav` é uma composição sintética original criada para este projeto e também disponibilizada sob CC0 1.0. Os modelos herdados do template não são oferecidos na seleção do jogo.
-
-O código original do template mantém sua licença MIT; veja `LICENSE`.
+Os modelos `cristal_azul.glb`, `cristal_verde.glb` e `cristal_roxo.glb`, a trilha `ambiente.wav` e os efeitos `coleta_*.ogg` são originais do projeto e estão sob [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). O template mantém sua licença MIT, disponível em `LICENSE`.

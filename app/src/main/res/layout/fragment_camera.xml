@@ -1,10 +1,101 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="match_parent">
-    <io.github.sceneview.ar.ArSceneView android:id="@+id/sceneView" android:layout_width="match_parent" android:layout_height="match_parent" />
-    <TextView android:id="@+id/score" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_margin="16dp" android:padding="12dp" android:background="#CC172554" android:textColor="#FFFFFF" android:textSize="20sp" android:textStyle="bold" android:text="Pontos: 0" app:layout_constraintStart_toStartOf="parent" app:layout_constraintTop_toTopOf="parent" />
-    <TextView android:id="@+id/instructions" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_margin="16dp" android:padding="10dp" android:background="#CC172554" android:textColor="#FFFFFF" android:text="Aponte para o ambiente, posicione o cristal e colete." app:layout_constraintTop_toBottomOf="@id/score" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
-    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginBottom="16dp" app:layout_constraintBottom_toBottomOf="parent" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent">
-        <Button android:id="@+id/place" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Posicionar" />
-        <Button android:id="@+id/collect" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Coletar" />
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/game_background">
+
+    <io.github.sceneview.ar.ArSceneView
+        android:id="@+id/sceneView"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <TextView
+        android:id="@+id/score"
+        style="@style/GameHudText"
+        android:layout_margin="16dp"
+        android:accessibilityLiveRegion="polite"
+        android:textSize="18sp"
+        android:textStyle="bold"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <TextView
+        android:id="@+id/timer"
+        style="@style/GameHudText"
+        android:layout_marginEnd="16dp"
+        android:fontFamily="monospace"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="@id/score"
+        app:layout_constraintBottom_toBottomOf="@id/score" />
+
+    <TextView
+        android:id="@+id/instructions"
+        style="@style/GameHudText"
+        android:layout_width="0dp"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="8dp"
+        android:text="@string/select_to_start"
+        android:textSize="14sp"
+        app:layout_constraintTop_toBottomOf="@id/score"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <View
+        android:id="@+id/reticle"
+        android:layout_width="58dp"
+        android:layout_height="27dp"
+        android:background="@drawable/crystal_reticle"
+        android:importantForAccessibility="no"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintVertical_bias="0.70" />
+
+    <TextView
+        android:id="@+id/feedback"
+        style="@style/GameHudText"
+        android:accessibilityLiveRegion="polite"
+        android:textColor="@color/game_bonus"
+        android:textSize="19sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintVertical_bias="0.48" />
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="16dp"
+        android:gravity="center"
+        android:orientation="horizontal"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/place"
+            style="@style/GameAction"
+            android:enabled="false"
+            android:text="@string/place" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/collect"
+            style="@style/GameAction"
+            android:layout_marginStart="8dp"
+            android:enabled="false"
+            android:text="@string/collect" />
     </LinearLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>
