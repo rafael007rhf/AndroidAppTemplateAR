@@ -21,6 +21,9 @@ internal data class GameState(
 
 internal class GameViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     private var round = restoreRound()
+    val movement = PlacementMovementGate(
+        round.deadline != null && savedState.get<Boolean>(MOVEMENT_KEY) == true
+    )
     private val currentState = MutableStateFlow(snapshot())
     val state = currentState.asStateFlow()
     private var countdown: Job? = null
@@ -43,7 +46,16 @@ internal class GameViewModel(private val savedState: SavedStateHandle) : ViewMod
 
     fun canPlay(): Boolean = !round.isOverAt(SystemClock.elapsedRealtime())
 
-    fun restart() = updateRound(GameRound())
+    fun recordPlacement() {
+        movement.recordPlacement()
+        savedState[MOVEMENT_KEY] = movement.requiresMovement
+    }
+
+    fun restart() {
+        movement.reset()
+        savedState[MOVEMENT_KEY] = false
+        updateRound(GameRound())
+    }
 
     private fun updateRound(next: GameRound) {
         val deadlineChanged = round.deadline != next.deadline
@@ -90,5 +102,6 @@ internal class GameViewModel(private val savedState: SavedStateHandle) : ViewMod
 
     private companion object {
         const val ROUND_KEY = "crystal_round"
+        const val MOVEMENT_KEY = "crystal_movement_required"
     }
 }

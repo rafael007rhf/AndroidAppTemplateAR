@@ -50,20 +50,30 @@ class CameraFragment : Fragment(R.layout.fragment_camera) {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val ui = FragmentCameraBinding.bind(view)
         binding = ui
+        game.movement.newCoordinateSpace()
         ui.sceneView.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
         ui.sceneView.planeRenderer.isVisible = false
         ui.sceneView.onArSessionResumed = {
             cameraFailed = false
+            cameraTracking = false
+            game.movement.newCoordinateSpace()
             renderControls()
         }
         ui.sceneView.onArSessionFailed = { error ->
             Log.w(TAG, "Could not start ARCore", error)
             cameraFailed = true
             cameraTracking = false
+            game.movement.clearTracking()
             renderControls()
         }
         ui.sceneView.onArFrame = { frame ->
             cameraTracking = frame.camera.trackingState == TrackingState.TRACKING
+            if (cameraTracking) {
+                val pose = frame.camera.pose
+                game.movement.updatePosition(pose.tx(), pose.tz())
+            } else {
+                game.movement.clearTracking()
+            }
             renderControls()
         }
         ui.sceneView.setOnTouchListener { _, event -> rotateCrystal(event) }
@@ -118,7 +128,9 @@ class CameraFragment : Fragment(R.layout.fragment_camera) {
 
     private fun placeCrystal() {
         val crystalNode = node ?: return
-        if (!game.canPlay() || !cameraTracking || crystalNode.isAnchored) return
+        if (!game.canPlay() || !cameraTracking || !game.movement.canPlace ||
+            crystalNode.isAnchored || !crystalNode.isTracking
+        ) return
         val anchor = runCatching { crystalNode.anchor() }
             .onFailure { Log.w(TAG, "Could not anchor the crystal", it) }
             .getOrNull()
@@ -126,6 +138,7 @@ class CameraFragment : Fragment(R.layout.fragment_camera) {
             crystalNode.hitResult = null
             crystalNode.lastTrackingHitResult = null
         } else {
+            game.recordPlacement()
             crystalNode.isVisible = true
         }
         renderControls()
@@ -179,7 +192,8 @@ class CameraFragment : Fragment(R.layout.fragment_camera) {
         val ui = binding ?: return
         val state = game.state.value
         val placed = node?.isAnchored == true
-        val canPosition = cameraTracking && node?.isTracking == true && !placed && !state.isOver
+        val canPosition = cameraTracking && game.movement.canPlace &&
+            node?.isTracking == true && !placed && !state.isOver
         ui.place.isEnabled = canPosition
         ui.collect.isEnabled = placed && !state.isOver
         ui.reticle.isVisible = state.crystal != null && !state.isOver && !placed && !cameraFailed &&
@@ -192,12 +206,19 @@ class CameraFragment : Fragment(R.layout.fragment_camera) {
             state.crystal == null -> R.string.select_to_start
             modelFailed -> R.string.crystal_load_failed
             placed -> R.string.crystal_placed
+            cameraTracking && !game.movement.canPlace -> R.string.walk_instruction
             canPosition -> R.string.place_instruction
             else -> R.string.scan_surface
         }
-        if (ui.instructions.tag != message) {
-            ui.instructions.tag = message
-            ui.instructions.setText(message)
+        val instruction = if (message == R.string.walk_instruction) {
+            val centimeters = kotlin.math.ceil(game.movement.remainingMeters * 100f).toInt()
+            getString(message, centimeters)
+        } else {
+            getString(message)
+        }
+        if (ui.instructions.tag != instruction) {
+            ui.instructions.tag = instruction
+            ui.instructions.text = instruction
         }
     }
 
@@ -228,6 +249,8 @@ class CameraFragment : Fragment(R.layout.fragment_camera) {
     }
 
     override fun onPause() {
+        cameraTracking = false
+        game.movement.clearTracking()
         effects?.autoPause()
         music?.release()
         music = null
@@ -261,6 +284,7 @@ class CameraFragment : Fragment(R.layout.fragment_camera) {
         effects = null
         collectionSounds.clear()
         binding = null
+        game.movement.newCoordinateSpace()
         cameraTracking = false
         cameraFailed = false
         modelFailed = false

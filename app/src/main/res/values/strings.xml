@@ -16,6 +16,7 @@
     <string name="collect">Coletar</string>
     <string name="select_to_start">Abra a aba Cristais para começar.</string>
     <string name="scan_surface">Mova o celular devagar sobre uma superfície iluminada.</string>
+    <string name="walk_instruction">Afaste-se com cuidado do último local. Faltam %1$d cm para liberar outro cristal.</string>
     <string name="place_instruction">Aponte para a superfície e toque em Posicionar.</string>
     <string name="crystal_placed">Arraste na câmera para girar o cristal ou toque em Coletar.</string>
     <string name="crystal_load_failed">O cristal não carregou. Escolha um modelo na aba Cristais.</string>
