@@ -1,6 +1,6 @@
 # Caça Cristais AR
 
-Jogo Android de realidade aumentada baseado no template do professor Jailton Coelho.
+Jogo Android de realidade aumentada baseado no template do professor Jailton Coelho, com a arquitetura de fallback da branch [feature-sceneview](https://github.com/jailtoncoelho/AndroidAppTemplateAR/tree/feature-sceneview) (commit `ed416147360d2cf6a823c8fc512513747280e88c`, SceneView 2.2.1 e CameraX 1.5.3).
 
 ## Como jogar
 
@@ -22,8 +22,12 @@ O cronômetro e o placar são compartilhados entre as abas. O cronômetro contin
 ## Como executar
 
 1. Abra o projeto no Android Studio e sincronize o Gradle com o Android SDK 36.
-2. Conecte um celular Android compatível com ARCore, com a depuração USB ativa e os Serviços do Google Play para RA atualizados.
-3. Execute o módulo `app` e conceda a permissão de câmera.
+2. Selecione um emulador Android (API 24 ou superior, imagem API 35/36 recomendada, gráficos por hardware/automáticos) ou conecte um celular compatível com ARCore.
+3. Execute o módulo `app`. A câmera é opcional no modo de simulação.
+
+### Emulador e dispositivos sem ARCore
+
+Como na branch do professor, o emulador inicia sem ARCore. A cena 3D usa SceneView com a câmera do CameraX ao fundo quando disponível; se a câmera falhar, o aplicativo muda para a visualização 3D estática. Ambos os modos são identificados como **SIMULAÇÃO**, sem ancoragem no mundo real. Após posicionar/coletar um cristal, pressione **Avançar 25 cm (virtual)** quatro vezes para cumprir 1 metro virtual e liberar o próximo posicionamento. O placar, o cronômetro, a rotação e os efeitos sonoros funcionam com as mesmas regras da partida. No celular com ARCore instalado, a distância é medida pelo rastreamento real; os controles virtuais não aparecem nesse modo. A troca de modo ou reconstrução da tela mantém a exigência de deslocamento, com uma nova referência.
 
 Os testes de pontuação e cronômetro podem ser executados com `bash gradlew :app:testDebugUnitTest` no Linux ou macOS, ou `gradlew.bat :app:testDebugUnitTest` no Windows.
 
