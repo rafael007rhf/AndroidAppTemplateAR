@@ -3,6 +3,11 @@ package com.ifpr.androidapptemplatear.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.SoundPool
@@ -29,15 +34,8 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import com.google.ar.core.ArCoreApk
-import com.google.ar.core.Config
-import com.google.ar.core.HitResult
-import com.google.ar.core.Plane
-import com.google.ar.core.TrackingState
 import com.ifpr.androidapptemplatear.R
 import io.github.sceneview.SceneView
-import io.github.sceneview.ar.ARSceneView
-import io.github.sceneview.ar.node.AnchorNode
 import io.github.sceneview.math.Position
 import io.github.sceneview.node.ModelNode
 import kotlinx.coroutines.CancellationException
@@ -50,10 +48,9 @@ class CameraFragment : Fragment() {
 
     private enum class Mode {
         CHECKING,
-        AR,
         CAMERA,
         STATIC,
-        AR_ERROR
+        ERROR
     }
 
     companion object {
@@ -77,11 +74,8 @@ class CameraFragment : Fragment() {
     private val hideFeedback = Runnable { binding?.feedback?.isVisible = false }
 
     private var sceneView: SceneView? = null
-    private var arView: ARSceneView? = null
 
     private var modelNode: ModelNode? = null
-    private var anchorNode: AnchorNode? = null
-    private var placementHit: HitResult? = null
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var cameraPreview: Preview? = null
@@ -92,27 +86,60 @@ class CameraFragment : Fragment() {
     private var generation = 0
     private var modelGeneration = 0
     private var permissionPending = false
-    private var installRequested = false
-    private var arErrorMessage = R.string.camera_unavailable
-
-    private var arTracking = false
+    private var previewErrorMessage = R.string.camera_unavailable
+    private var sensorManager: SensorManager? = null
+    private var stepSensor: Sensor? = null
+    private var stepPermissionPending = false
+    private var stepPermissionAsked = false
+    private var sensorReady = false
+    private var physicalPosition = 0f
+    private var counterBaseline: Int? = null
+    private var acceptStepsAfter = Long.MAX_VALUE
+    private val accelerometerSteps = AccelerationStepDetector()
     private var cameraStreaming = false
 
     private val permissionLauncher =
-        registerForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted ->
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             permissionPending = false
             if (container != null) {
-                if (isEmulator()) {
-                    startPreview(useCamera = granted)
-                } else if (granted) {
-                    binding?.root?.post { prepareRealAr() }
-                } else {
-                    showArError(R.string.camera_permission)
-                }
+                if (granted || isEmulator()) startPreview(useCamera = granted)
+                else showPreviewError(R.string.camera_permission)
             }
         }
+
+    private val stepPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            stepPermissionPending = false
+            if (binding != null && isResumed) startStepSensor()
+            renderControls()
+        }
+
+    private val stepListener = object : SensorEventListener {
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+        override fun onSensorChanged(event: SensorEvent) {
+            if (isEmulator() || !isResumed || !sensorReady || binding == null) return
+            val count = when (event.sensor.type) {
+                Sensor.TYPE_STEP_DETECTOR -> if (event.values[0] >= 1f) 1 else 0
+                Sensor.TYPE_STEP_COUNTER -> {
+                    val current = event.values[0].toInt()
+                    val previous = counterBaseline
+                    counterBaseline = current
+                    if (previous == null || current < previous) 0 else current - previous
+                }
+                Sensor.TYPE_ACCELEROMETER -> if (accelerometerSteps.onSample(
+                    event.values[0], event.values[1], event.values[2], event.timestamp
+                )) 1 else 0
+                else -> 0
+            }
+            if (count > 0 && event.timestamp > acceptStepsAfter && !placed &&
+                game.movement.requiresMovement && !game.movement.canPlace && game.canPlay()) {
+                physicalPosition += count.coerceAtMost(2) * 0.5f
+                game.movement.updatePosition(0f, physicalPosition)
+                renderControls()
+            }
+        }
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -132,11 +159,13 @@ class CameraFragment : Fragment() {
         binding = ui
         container = ui.sceneContainer
         ui.place.setOnClickListener {
-            if (mode == Mode.AR_ERROR) {
-                installRequested = false
+            if (mode == Mode.ERROR) {
                 mode = Mode.CHECKING
+                requestCamera()
+            } else if (!isEmulator() && !sensorReady) {
+                stepPermissionAsked = false
+                startStepSensor()
                 renderControls()
-                prepareRealAr()
             } else {
                 placeCrystal()
             }
@@ -168,7 +197,7 @@ class CameraFragment : Fragment() {
                 }
             }
         }
-        if (isEmulator()) requestEmulatorCamera()
+        requestCamera()
         renderControls()
     }
 
@@ -191,128 +220,71 @@ class CameraFragment : Fragment() {
         ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
 
-    private fun requestEmulatorCamera() {
-        if (!isEmulator() || container == null) return
-        if (hasCameraPermission()) {
-            startPreview(useCamera = true)
-        } else if (!permissionPending) {
+    private fun requestCamera() {
+        if (container == null || permissionPending) return
+        if (hasCameraPermission()) startPreview(useCamera = true)
+        else {
             permissionPending = true
             permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
-    private fun prepareRealAr() {
-        if (isEmulator() || container == null || !isResumed ||
-            mode != Mode.CHECKING || permissionPending) return
-        if (!hasCameraPermission()) {
-            permissionPending = true
-            permissionLauncher.launch(Manifest.permission.CAMERA)
+    private fun hasStepPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.ACTIVITY_RECOGNITION) ==
+                PackageManager.PERMISSION_GRANTED
+
+    private fun startStepSensor() {
+        if (isEmulator() || binding == null || !isResumed || mode != Mode.CAMERA) return
+        if (!hasStepPermission()) {
+            if (!stepPermissionPending && !stepPermissionAsked) {
+                stepPermissionAsked = true
+                stepPermissionPending = true
+                stepPermissionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+            }
             return
         }
-        try {
-            when (ArCoreApk.getInstance().requestInstall(requireActivity(), !installRequested)) {
-                ArCoreApk.InstallStatus.INSTALLED -> {
-                    installRequested = false
-                    startAr()
-                }
-                ArCoreApk.InstallStatus.INSTALL_REQUESTED -> {
-                    installRequested = true
-                    renderControls()
-                }
+        if (sensorReady) return
+        val manager = requireContext().getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        sensorManager = manager
+        counterBaseline = null
+        accelerometerSteps.reset()
+        for (type in intArrayOf(Sensor.TYPE_STEP_DETECTOR, Sensor.TYPE_STEP_COUNTER, Sensor.TYPE_ACCELEROMETER)) {
+            val sensor = manager.getDefaultSensor(type) ?: continue
+            val registered = runCatching {
+                manager.registerListener(stepListener, sensor, SensorManager.SENSOR_DELAY_GAME)
+            }.getOrDefault(false)
+            if (registered) {
+                stepSensor = sensor
+                sensorReady = true
+                acceptStepsAfter = SystemClock.elapsedRealtimeNanos()
+                break
             }
-        } catch (e: Exception) {
-            Log.w("CrystalCamera", "ARCore installation or compatibility check failed", e)
-            showArError(R.string.camera_unavailable)
         }
+        renderControls()
     }
 
-    private fun showArError(message: Int) {
+    private fun stopStepSensor() {
+        sensorManager?.unregisterListener(stepListener)
+        sensorManager = null
+        stepSensor = null
+        sensorReady = false
+        counterBaseline = null
+        accelerometerSteps.reset()
+        acceptStepsAfter = Long.MAX_VALUE
+    }
+
+    private fun showPreviewError(message: Int) {
         if (container == null) return
         clearScene()
-        mode = Mode.AR_ERROR
-        arErrorMessage = message
+        mode = Mode.ERROR
+        previewErrorMessage = message
         renderControls()
-    }
-
-    private fun startAr() {
-        val host = container ?: return
-
-        clearScene()
-        mode = Mode.AR
-
-        val expected = generation
-
-        renderControls()
-
-        try {
-            val ar = ARSceneView(requireContext())
-
-            arView = ar
-            sceneView = ar
-
-            ar.configureSession { _, config ->
-                config.planeFindingMode =
-                    Config.PlaneFindingMode.HORIZONTAL
-
-                config.lightEstimationMode =
-                    Config.LightEstimationMode.DISABLED
-            }
-
-            ar.onSessionFailed = { error ->
-                host.post {
-                    if (
-                        container != null &&
-                        expected == generation &&
-                        mode == Mode.AR
-                    ) {
-                        Log.w("CrystalCamera", "AR session failed", error)
-                        showArError(R.string.camera_unavailable)
-                    }
-                }
-            }
-
-            ar.onSessionUpdated = { _, frame ->
-                if (
-                    expected == generation &&
-                    mode == Mode.AR
-                ) {
-                    arTracking = frame.camera.trackingState == TrackingState.TRACKING
-                    if (arTracking) {
-                        val pose = frame.camera.pose
-                        game.movement.updatePosition(pose.tx(), pose.tz())
-                    } else {
-                        game.movement.clearTracking()
-                    }
-                    if (!placed) {
-                        placementHit = if (arTracking && ar.width > 0 && ar.height > 0) {
-                            frame.hitTest(ar.width / 2f, ar.height * 0.70f).firstOrNull { hit ->
-                                val plane = hit.trackable as? Plane
-                                plane != null && plane.type == Plane.Type.HORIZONTAL_UPWARD_FACING &&
-                                    plane.trackingState == TrackingState.TRACKING &&
-                                    plane.isPoseInPolygon(hit.hitPose)
-                            }
-                        } else null
-                    }
-                    renderControls()
-                }
-            }
-
-            ar.lifecycle = viewLifecycleOwner.lifecycle
-            ar.setOnTouchListener { _, event -> rotateCrystal(event) }
-
-            host.addView(ar, fullSize())
-
-            loadModel()
-
-        } catch (e: Exception) {
-            Log.w("CrystalCamera", "Could not start AR", e)
-            showArError(R.string.camera_unavailable)
-        }
     }
 
     private fun startPreview(useCamera: Boolean) {
-        if (!isEmulator()) {
-            showArError(R.string.camera_unavailable)
+        if (!useCamera && !isEmulator()) {
+            showPreviewError(R.string.camera_unavailable)
             return
         }
         val host = container ?: return
@@ -322,7 +294,8 @@ class CameraFragment : Fragment() {
         mode = if (useCamera) Mode.CAMERA else Mode.STATIC
 
         simulatedPosition = 0f
-        game.movement.updatePosition(0f, simulatedPosition)
+        physicalPosition = 0f
+        game.movement.updatePosition(0f, 0f)
         renderControls()
 
         host.setBackgroundColor(Color.rgb(45, 55, 65))
@@ -359,6 +332,7 @@ class CameraFragment : Fragment() {
 
             if (cameraView != null) {
                 openCamera(cameraView)
+                startStepSensor()
             }
         } catch (_: Exception) {
             Log.w("CrystalCamera", "Could not start preview scene")
@@ -422,6 +396,7 @@ class CameraFragment : Fragment() {
                         ) {
                             cameraStreaming =
                                 state == PreviewView.StreamState.STREAMING
+                            renderControls()
                         }
                     }
 
@@ -499,7 +474,6 @@ class CameraFragment : Fragment() {
         val crystal = currentCrystal ?: run { renderControls(); return }
         val expected = generation
         val expectedModel = modelGeneration
-        val isAr = mode == Mode.AR
         renderControls()
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
@@ -514,8 +488,8 @@ class CameraFragment : Fragment() {
                 }
                 modelNode = ModelNode(
                     modelInstance = instance,
-                    scaleToUnits = if (isAr) 0.28f else 1.5f,
-                    centerOrigin = Position(0f, -1f, 0f)
+                    scaleToUnits = 1.5f,
+                    centerOrigin = Position(0f, 0f, 0f)
                 ).apply { isEditable = false }
                 renderControls()
             } catch (e: CancellationException) {
@@ -532,9 +506,9 @@ class CameraFragment : Fragment() {
 
     private fun canPlace(): Boolean {
         val ready = when (mode) {
-            Mode.AR -> arTracking && placementHit != null
-            Mode.CAMERA, Mode.STATIC -> isEmulator() && sceneView != null
-            Mode.CHECKING, Mode.AR_ERROR -> false
+            Mode.CAMERA -> sceneView != null && (isEmulator() || (cameraStreaming && sensorReady))
+            Mode.STATIC -> isEmulator() && sceneView != null
+            Mode.CHECKING, Mode.ERROR -> false
         }
         return ready && game.movement.canPlace && !placed &&
             modelNode != null && currentCrystal != null && game.canPlay()
@@ -544,20 +518,11 @@ class CameraFragment : Fragment() {
         if (!canPlace()) return
         val model = modelNode ?: return
         try {
-            if (mode == Mode.AR) {
-                val ar = arView ?: return
-                val hit = placementHit ?: return
-                val anchor = AnchorNode(engine = ar.engine, anchor = hit.createAnchor())
-                anchorNode = anchor
-                anchor.addChildNode(model)
-                ar.addChildNode(anchor)
-                placementHit = null
-            } else {
-                val scene = sceneView ?: return
-                scene.addChildNode(model)
-            }
+            val scene = sceneView ?: return
+            scene.addChildNode(model)
             placed = true
             game.recordPlacement()
+            acceptStepsAfter = Long.MAX_VALUE
         } catch (e: Exception) {
             Log.w("CrystalCamera", "Could not place crystal", e)
             loadModel()
@@ -571,6 +536,9 @@ class CameraFragment : Fragment() {
         if (!placed || !game.canPlay()) return
         val points = game.collect()
         if (points <= 0) return
+        acceptStepsAfter = SystemClock.elapsedRealtimeNanos()
+        counterBaseline = null
+        accelerometerSteps.reset()
         loadModel()
         collectionSounds[crystal]?.let { effects?.play(it, 0.85f, 0.85f, 1, 0, 1f) }
         ui.feedback.text = getString(R.string.points_gained, points)
@@ -603,32 +571,44 @@ class CameraFragment : Fragment() {
         val state = game.state.value
         val simulated = isEmulator() && (mode == Mode.CAMERA || mode == Mode.STATIC)
         val active = currentCrystal != null && !state.isOver && game.canPlay()
-        ui.place.setText(if (mode == Mode.AR_ERROR) R.string.retry_ar else R.string.place)
-        ui.place.isEnabled = mode == Mode.AR_ERROR || canPlace()
+        val needsPermission = !isEmulator() && mode == Mode.CAMERA && !sensorReady && !hasStepPermission()
+        ui.place.setText(when {
+            mode == Mode.ERROR -> R.string.retry_camera
+            needsPermission -> R.string.allow_steps
+            else -> R.string.place
+        })
+        ui.place.isEnabled = mode == Mode.ERROR || (needsPermission && !stepPermissionPending) || canPlace()
         ui.collect.isEnabled = placed && active
         ui.move.isVisible = simulated && active && !placed && game.movement.requiresMovement
         ui.move.isEnabled = ui.move.isVisible && !game.movement.canPlace
-        ui.modeLabel.isVisible = simulated
-        if (simulated) ui.modeLabel.setText(
-            if (mode == Mode.CAMERA) R.string.simulation_camera else R.string.simulation_static
+        ui.modeLabel.isVisible = simulated || mode == Mode.CAMERA
+        if (ui.modeLabel.isVisible) ui.modeLabel.setText(
+            if (simulated) {
+                if (mode == Mode.CAMERA) R.string.simulation_camera else R.string.simulation_static
+            } else if (stepSensor?.type == Sensor.TYPE_ACCELEROMETER) {
+                R.string.phone_acceleration
+            } else R.string.phone_steps
         )
-        ui.reticle.isVisible = active && !placed && !modelFailed && (mode == Mode.AR || simulated)
+        ui.reticle.isVisible = active && !placed && !modelFailed &&
+            (mode == Mode.CAMERA || simulated)
         val message = when {
-            mode == Mode.AR_ERROR -> getString(arErrorMessage)
-            mode == Mode.CHECKING -> getString(if (installRequested) R.string.ar_install_pending else R.string.preparing_scene)
+            mode == Mode.ERROR -> getString(previewErrorMessage)
+            mode == Mode.CHECKING -> getString(R.string.preparing_scene)
             state.isOver -> getString(R.string.round_finished)
+            needsPermission -> getString(R.string.steps_permission)
+            !isEmulator() && mode == Mode.CAMERA && !sensorReady -> getString(R.string.steps_unavailable)
+            !isEmulator() && mode == Mode.CAMERA && !cameraStreaming -> getString(R.string.preparing_camera)
             currentCrystal == null -> getString(R.string.select_to_start)
             modelFailed -> getString(R.string.crystal_load_failed)
-            mode == Mode.AR && !arTracking -> getString(R.string.ar_tracking_wait)
             placed -> getString(R.string.crystal_placed)
-            game.movement.requiresMovement && !game.movement.canPlace && (simulated || arTracking) -> {
+            game.movement.requiresMovement && !game.movement.canPlace -> {
                 val cm = kotlin.math.ceil(game.movement.remainingMeters * 100f).toInt()
-                getString(if (simulated) R.string.simulation_walk else R.string.walk_instruction, cm)
+                if (simulated) getString(R.string.simulation_walk, cm)
+                else getString(R.string.phone_walk, kotlin.math.ceil(cm / 50.0).toInt())
             }
             modelNode == null -> getString(R.string.preparing_crystal)
             simulated -> getString(R.string.simulation_place)
-            canPlace() -> getString(R.string.place_instruction)
-            else -> getString(R.string.scan_surface)
+            else -> getString(R.string.phone_place)
         }
         if (ui.instructions.text.toString() != message) ui.instructions.text = message
     }
@@ -636,20 +616,10 @@ class CameraFragment : Fragment() {
     private fun removeModel() {
         val scene = sceneView
         modelNode?.let { model ->
-            runCatching {
-                if (anchorNode != null) anchorNode?.removeChildNode(model)
-                else if (placed) scene?.removeChildNode(model)
-            }
+            if (placed) runCatching { scene?.removeChildNode(model) }
             runCatching { model.destroy() }
         }
         modelNode = null
-        anchorNode?.let { anchor ->
-            runCatching { scene?.removeChildNode(anchor) }
-            runCatching { anchor.anchor.detach() }
-            runCatching { anchor.destroy() }
-        }
-        anchorNode = null
-        placementHit = null
         placed = false
         yaw = 0f
     }
@@ -669,7 +639,7 @@ class CameraFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        binding?.root?.post { prepareRealAr() }
+        binding?.root?.post { startStepSensor() }
         effects?.autoResume()
         music = MediaPlayer.create(requireContext(), R.raw.ambiente)?.apply {
             isLooping = true
@@ -679,11 +649,7 @@ class CameraFragment : Fragment() {
     }
 
     override fun onPause() {
-        if (mode == Mode.AR) {
-            arTracking = false
-            placementHit = null
-            game.movement.newCoordinateSpace()
-        }
+        stopStepSensor()
         effects?.autoPause()
         music?.release()
         music = null
@@ -709,7 +675,7 @@ class CameraFragment : Fragment() {
         cameraPreview = null
         cameraProvider = null
 
-        arTracking = false
+        stopStepSensor()
         cameraStreaming = false
         game.movement.newCoordinateSpace()
 
@@ -723,7 +689,6 @@ class CameraFragment : Fragment() {
         }
 
         sceneView = null
-        arView = null
 
         container?.removeAllViews()
     }

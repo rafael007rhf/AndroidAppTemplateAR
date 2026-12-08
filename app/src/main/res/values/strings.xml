@@ -21,7 +21,7 @@
     <string name="crystal_placed">Arraste na câmera para girar o cristal ou toque em Coletar.</string>
     <string name="crystal_load_failed">O cristal não carregou. Escolha um modelo na aba Cristais.</string>
     <string name="camera_permission">Libere o acesso à câmera nas configurações do app para jogar.</string>
-    <string name="camera_unavailable">A câmera de realidade aumentada está indisponível. Confira se o aparelho é compatível e se os Serviços do Google Play para RA estão atualizados.</string>
+    <string name="camera_unavailable">Não foi possível abrir a câmera. Confira a permissão e tente novamente.</string>
     <string name="round_finished">O tempo da rodada terminou.</string>
     <string name="game_over">Game Over</string>
     <string name="time_up">O tempo acabou.</string>
@@ -34,7 +34,13 @@
     <string name="simulation_move">Avançar 25 cm (virtual)</string>
     <string name="simulation_walk">Deslocamento virtual: faltam %1$d cm para posicionar outro cristal.</string>
     <string name="simulation_place">Toque em Posicionar para colocar o cristal na cena simulada.</string>
-    <string name="retry_ar">Tentar RA novamente</string>
-    <string name="ar_install_pending">Conclua a instalação ou atualização dos Serviços do Google Play para RA.</string>
-    <string name="ar_tracking_wait">Aguardando rastreamento real. Mova o celular devagar e aponte para uma superfície iluminada.</string>
+    <string name="retry_camera">Tentar câmera novamente</string>
+    <string name="allow_steps">Permitir atividade física</string>
+    <string name="steps_permission">Permita a atividade física para detectar seus passos.</string>
+    <string name="steps_unavailable">Não foi possível ativar os sensores de movimento deste aparelho.</string>
+    <string name="preparing_camera">Abrindo a câmera…</string>
+    <string name="phone_steps">CÂMERA 3D — distância estimada por passos</string>
+    <string name="phone_acceleration">CÂMERA 3D — passos estimados pelo acelerômetro</string>
+    <string name="phone_walk">Em uma área livre, dê mais %1$d passo(s) para liberar outro cristal. Observe o entorno.</string>
+    <string name="phone_place">Toque em Posicionar para exibir o cristal sobre a câmera.</string>
 </resources>
