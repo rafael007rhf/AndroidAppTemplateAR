@@ -34,4 +34,7 @@
     <string name="simulation_move">Avançar 25 cm (virtual)</string>
     <string name="simulation_walk">Deslocamento virtual: faltam %1$d cm para posicionar outro cristal.</string>
     <string name="simulation_place">Toque em Posicionar para colocar o cristal na cena simulada.</string>
+    <string name="retry_ar">Tentar RA novamente</string>
+    <string name="ar_install_pending">Conclua a instalação ou atualização dos Serviços do Google Play para RA.</string>
+    <string name="ar_tracking_wait">Aguardando rastreamento real. Mova o celular devagar e aponte para uma superfície iluminada.</string>
 </resources>

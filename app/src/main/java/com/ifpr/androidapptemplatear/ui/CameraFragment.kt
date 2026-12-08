@@ -52,12 +52,11 @@ class CameraFragment : Fragment() {
         CHECKING,
         AR,
         CAMERA,
-        STATIC
+        STATIC,
+        AR_ERROR
     }
 
     companion object {
-        private const val AVAILABILITY_TIMEOUT_MS = 4000L
-        private const val AR_TIMEOUT_MS = 15000L
         private const val CAMERA_TIMEOUT_MS = 8000L
     }
 
@@ -88,13 +87,13 @@ class CameraFragment : Fragment() {
     private var cameraPreview: Preview? = null
 
     private var loadJob: Job? = null
-    private var availabilityJob: Job? = null
-    private var arWatchdogJob: Job? = null
     private var cameraWatchdogJob: Job? = null
 
     private var generation = 0
     private var modelGeneration = 0
-    private var pendingAr = false
+    private var permissionPending = false
+    private var installRequested = false
+    private var arErrorMessage = R.string.camera_unavailable
 
     private var arTracking = false
     private var cameraStreaming = false
@@ -103,11 +102,14 @@ class CameraFragment : Fragment() {
         registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
+            permissionPending = false
             if (container != null) {
-                when {
-                    !granted -> startPreview(useCamera = false)
-                    pendingAr -> startAr()
-                    else -> startPreview(useCamera = true)
+                if (isEmulator()) {
+                    startPreview(useCamera = granted)
+                } else if (granted) {
+                    binding?.root?.post { prepareRealAr() }
+                } else {
+                    showArError(R.string.camera_permission)
                 }
             }
         }
@@ -129,10 +131,19 @@ class CameraFragment : Fragment() {
         val ui = FragmentCameraBinding.bind(view)
         binding = ui
         container = ui.sceneContainer
-        ui.place.setOnClickListener { placeCrystal() }
+        ui.place.setOnClickListener {
+            if (mode == Mode.AR_ERROR) {
+                installRequested = false
+                mode = Mode.CHECKING
+                renderControls()
+                prepareRealAr()
+            } else {
+                placeCrystal()
+            }
+        }
         ui.collect.setOnClickListener { collectCrystal() }
         ui.move.setOnClickListener {
-            if ((mode == Mode.CAMERA || mode == Mode.STATIC) &&
+            if (isEmulator() && (mode == Mode.CAMERA || mode == Mode.STATIC) &&
                 currentCrystal != null && !placed && game.canPlay()) {
                 simulatedPosition += 0.25f
                 game.movement.updatePosition(0f, simulatedPosition)
@@ -157,7 +168,7 @@ class CameraFragment : Fragment() {
                 }
             }
         }
-        checkAvailability()
+        if (isEmulator()) requestEmulatorCamera()
         renderControls()
     }
 
@@ -166,97 +177,61 @@ class CameraFragment : Fragment() {
      * Por escolha deste aplicativo, eles iniciam sem ARCore.
      */
     private fun isEmulator(): Boolean {
-        return Build.FINGERPRINT.startsWith("generic") ||
-                Build.FINGERPRINT.startsWith("unknown") ||
-                Build.MODEL.contains("google_sdk", ignoreCase = true) ||
-                Build.MODEL.contains("Emulator", ignoreCase = true) ||
-                Build.MODEL.contains(
-                    "Android SDK built for",
-                    ignoreCase = true
-                ) ||
-                Build.PRODUCT.contains("sdk", ignoreCase = true) ||
-                Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
-                Build.HARDWARE.contains("ranchu", ignoreCase = true)
+        // Do not treat a generic/unknown fingerprint alone as an emulator:
+        // real phones with custom Android builds can report those values.
+        return Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
+            Build.HARDWARE.contains("ranchu", ignoreCase = true) ||
+            Build.MODEL.equals("google_sdk", ignoreCase = true) ||
+            Build.MODEL.startsWith("Android SDK built for", ignoreCase = true) ||
+            (Build.FINGERPRINT.startsWith("generic") &&
+                (Build.PRODUCT.startsWith("sdk") || Build.MODEL.contains("Emulator", true)))
     }
 
-    private fun checkAvailability() {
-        availabilityJob?.cancel()
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
 
-        // Não tenta iniciar ARCore no emulador.
-        if (isEmulator()) {
-            requestMode(useAr = false)
+    private fun requestEmulatorCamera() {
+        if (!isEmulator() || container == null) return
+        if (hasCameraPermission()) {
+            startPreview(useCamera = true)
+        } else if (!permissionPending) {
+            permissionPending = true
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun prepareRealAr() {
+        if (isEmulator() || container == null || !isResumed ||
+            mode != Mode.CHECKING || permissionPending) return
+        if (!hasCameraPermission()) {
+            permissionPending = true
+            permissionLauncher.launch(Manifest.permission.CAMERA)
             return
         }
-
-        val expected = generation
-        var resolved = false
-
-        availabilityJob = viewLifecycleOwner.lifecycleScope.launch {
-            delay(AVAILABILITY_TIMEOUT_MS)
-
-            if (
-                !resolved &&
-                container != null &&
-                expected == generation
-            ) {
-                resolved = true
-                requestMode(useAr = false)
-            }
-        }
-
         try {
-            ArCoreApk.getInstance()
-                .checkAvailabilityAsync(requireContext()) { availability ->
-                    activity?.runOnUiThread {
-                        if (
-                            !resolved &&
-                            container != null &&
-                            expected == generation
-                        ) {
-                            resolved = true
-                            availabilityJob?.cancel()
-                            availabilityJob = null
-
-                            val installed =
-                                availability ==
-                                        ArCoreApk.Availability.SUPPORTED_INSTALLED
-
-                            requestMode(useAr = installed)
-                        }
-                    }
+            when (ArCoreApk.getInstance().requestInstall(requireActivity(), !installRequested)) {
+                ArCoreApk.InstallStatus.INSTALLED -> {
+                    installRequested = false
+                    startAr()
                 }
-        } catch (_: Exception) {
-            if (
-                !resolved &&
-                container != null &&
-                expected == generation
-            ) {
-                resolved = true
-                availabilityJob?.cancel()
-                availabilityJob = null
-
-                requestMode(useAr = false)
+                ArCoreApk.InstallStatus.INSTALL_REQUESTED -> {
+                    installRequested = true
+                    renderControls()
+                }
             }
+        } catch (e: Exception) {
+            Log.w("CrystalCamera", "ARCore installation or compatibility check failed", e)
+            showArError(R.string.camera_unavailable)
         }
     }
 
-    private fun requestMode(useAr: Boolean) {
-        pendingAr = useAr
-
-        val permitted = ContextCompat.checkSelfPermission(
-            requireContext(),
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-
-        when {
-            !permitted -> {
-                permissionLauncher.launch(Manifest.permission.CAMERA)
-            }
-
-            useAr -> startAr()
-
-            else -> startPreview(useCamera = true)
-        }
+    private fun showArError(message: Int) {
+        if (container == null) return
+        clearScene()
+        mode = Mode.AR_ERROR
+        arErrorMessage = message
+        renderControls()
     }
 
     private fun startAr() {
@@ -283,14 +258,15 @@ class CameraFragment : Fragment() {
                     Config.LightEstimationMode.DISABLED
             }
 
-            ar.onSessionFailed = {
+            ar.onSessionFailed = { error ->
                 host.post {
                     if (
                         container != null &&
                         expected == generation &&
                         mode == Mode.AR
                     ) {
-                        startPreview(useCamera = true)
+                        Log.w("CrystalCamera", "AR session failed", error)
+                        showArError(R.string.camera_unavailable)
                     }
                 }
             }
@@ -326,59 +302,19 @@ class CameraFragment : Fragment() {
 
             host.addView(ar, fullSize())
 
-            startArWatchdog(expected)
             loadModel()
 
-        } catch (_: Exception) {
-            startPreview(useCamera = true)
-        }
-    }
-
-    /**
-     * Troca automaticamente quando o ARCore não consegue rastrear.
-     * Conta somente o tempo em que a tela está em primeiro plano.
-     * A ausência de uma superfície, sozinha, não provoca a troca.
-     */
-    private fun startArWatchdog(expected: Int) {
-        arWatchdogJob?.cancel()
-
-        arWatchdogJob = viewLifecycleOwner.lifecycleScope.launch {
-            var withoutTrackingMs = 0L
-            var lastTime = SystemClock.elapsedRealtime()
-
-            while (isActive) {
-                delay(500L)
-
-                if (
-                    container == null ||
-                    expected != generation ||
-                    mode != Mode.AR
-                ) {
-                    return@launch
-                }
-
-                val now = SystemClock.elapsedRealtime()
-                val elapsed = now - lastTime
-                lastTime = now
-
-                val resumed = viewLifecycleOwner.lifecycle
-                    .currentState.isAtLeast(Lifecycle.State.RESUMED)
-
-                if (!resumed || arTracking) {
-                    withoutTrackingMs = 0L
-                } else {
-                    withoutTrackingMs += elapsed
-                }
-
-                if (withoutTrackingMs >= AR_TIMEOUT_MS) {
-                    startPreview(useCamera = true)
-                    return@launch
-                }
-            }
+        } catch (e: Exception) {
+            Log.w("CrystalCamera", "Could not start AR", e)
+            showArError(R.string.camera_unavailable)
         }
     }
 
     private fun startPreview(useCamera: Boolean) {
+        if (!isEmulator()) {
+            showArError(R.string.camera_unavailable)
+            return
+        }
         val host = container ?: return
 
         clearScene()
@@ -597,8 +533,8 @@ class CameraFragment : Fragment() {
     private fun canPlace(): Boolean {
         val ready = when (mode) {
             Mode.AR -> arTracking && placementHit != null
-            Mode.CAMERA, Mode.STATIC -> sceneView != null
-            Mode.CHECKING -> false
+            Mode.CAMERA, Mode.STATIC -> isEmulator() && sceneView != null
+            Mode.CHECKING, Mode.AR_ERROR -> false
         }
         return ready && game.movement.canPlace && !placed &&
             modelNode != null && currentCrystal != null && game.canPlay()
@@ -665,9 +601,10 @@ class CameraFragment : Fragment() {
     private fun renderControls() {
         val ui = binding ?: return
         val state = game.state.value
-        val simulated = mode == Mode.CAMERA || mode == Mode.STATIC
+        val simulated = isEmulator() && (mode == Mode.CAMERA || mode == Mode.STATIC)
         val active = currentCrystal != null && !state.isOver && game.canPlay()
-        ui.place.isEnabled = canPlace()
+        ui.place.setText(if (mode == Mode.AR_ERROR) R.string.retry_ar else R.string.place)
+        ui.place.isEnabled = mode == Mode.AR_ERROR || canPlace()
         ui.collect.isEnabled = placed && active
         ui.move.isVisible = simulated && active && !placed && game.movement.requiresMovement
         ui.move.isEnabled = ui.move.isVisible && !game.movement.canPlace
@@ -675,12 +612,14 @@ class CameraFragment : Fragment() {
         if (simulated) ui.modeLabel.setText(
             if (mode == Mode.CAMERA) R.string.simulation_camera else R.string.simulation_static
         )
-        ui.reticle.isVisible = active && !placed && !modelFailed && mode != Mode.CHECKING
+        ui.reticle.isVisible = active && !placed && !modelFailed && (mode == Mode.AR || simulated)
         val message = when {
+            mode == Mode.AR_ERROR -> getString(arErrorMessage)
+            mode == Mode.CHECKING -> getString(if (installRequested) R.string.ar_install_pending else R.string.preparing_scene)
             state.isOver -> getString(R.string.round_finished)
-            mode == Mode.CHECKING -> getString(R.string.preparing_scene)
             currentCrystal == null -> getString(R.string.select_to_start)
             modelFailed -> getString(R.string.crystal_load_failed)
+            mode == Mode.AR && !arTracking -> getString(R.string.ar_tracking_wait)
             placed -> getString(R.string.crystal_placed)
             game.movement.requiresMovement && !game.movement.canPlace && (simulated || arTracking) -> {
                 val cm = kotlin.math.ceil(game.movement.remainingMeters * 100f).toInt()
@@ -730,6 +669,7 @@ class CameraFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        binding?.root?.post { prepareRealAr() }
         effects?.autoResume()
         music = MediaPlayer.create(requireContext(), R.raw.ambiente)?.apply {
             isLooping = true
@@ -753,9 +693,6 @@ class CameraFragment : Fragment() {
     private fun clearScene() {
         generation++
         modelGeneration++
-
-        arWatchdogJob?.cancel()
-        arWatchdogJob = null
 
         cameraWatchdogJob?.cancel()
         cameraWatchdogJob = null
@@ -797,9 +734,6 @@ class CameraFragment : Fragment() {
     )
 
     override fun onDestroyView() {
-        availabilityJob?.cancel()
-        availabilityJob = null
-
         clearScene()
 
         binding?.feedback?.removeCallbacks(hideFeedback)
@@ -810,7 +744,7 @@ class CameraFragment : Fragment() {
         container = null
         currentCrystal = null
 
-        pendingAr = false
+        permissionPending = false
         mode = Mode.CHECKING
 
         super.onDestroyView()
